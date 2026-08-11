@@ -305,15 +305,29 @@ def test_providers():
           is_stale(pd.Series([1.0], index=pd.to_datetime(["2026-06-01"])), "monthly", asof))
 
     import tempfile
+    from providers.cache import BACKEND
+
+    s1 = pd.Series([1.0, 2.0], index=pd.to_datetime(["2026-01-01", "2026-01-02"]))
+    s2 = pd.Series([9.0, 3.0], index=pd.to_datetime(["2026-01-02", "2026-01-03"]))
+
+    # Both backends are exercised, so the suite passes whether or not a parquet
+    # engine is installed.
+    for backend in ("csv", "parquet"):
+        if backend == "parquet" and BACKEND != "parquet":
+            check("parquet backend skipped, no engine installed", True, "csv in use")
+            continue
+        with tempfile.TemporaryDirectory() as tmp:
+            cache = SeriesCache(tmp, backend=backend)
+            cache.write(spec, s1)
+            check(f"{backend} cache round-trips", cache.read(spec).equals(s1.sort_index()))
+            merged = cache.merge(spec, s2)
+            check(f"{backend} merge keeps newest on overlap and extends",
+                  len(merged) == 3 and merged.iloc[1] == 9.0)
+
     with tempfile.TemporaryDirectory() as tmp:
-        cache = SeriesCache(tmp)
-        s1 = pd.Series([1.0, 2.0], index=pd.to_datetime(["2026-01-01", "2026-01-02"]))
-        cache.write(spec, s1)
-        check("cache round-trips", cache.read(spec).equals(s1.sort_index()))
-        s2 = pd.Series([9.0, 3.0], index=pd.to_datetime(["2026-01-02", "2026-01-03"]))
-        merged = cache.merge(spec, s2)
-        check("merge keeps newest on overlap and extends",
-              len(merged) == 3 and merged.iloc[1] == 9.0)
+        SeriesCache(tmp, backend="csv").write(spec, s1)
+        check("a cache written by the other backend is still readable",
+              SeriesCache(tmp, backend="parquet").read(spec) is not None)
 
 
 def test_config():
